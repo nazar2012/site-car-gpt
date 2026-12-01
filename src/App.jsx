@@ -34,10 +34,18 @@ const getStorage = (key) => {
   }
 };
 
+const parseMetric = (value) => {
+  const num = Number.parseFloat(String(value || "").replace(/[^\d.]/g, ""));
+  return Number.isNaN(num) ? 0 : num;
+};
+
 export default function App() {
   const [activePage, setActivePage] = useState("home");
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [catalogSort, setCatalogSort] = useState("featured");
+
   const [favorites, setFavorites] = useState(() =>
     getStorage("autoverse-favorites")
   );
@@ -54,8 +62,77 @@ export default function App() {
   const [garageView, setGarageView] = useState("grid");
   const [garageFavoritesOnly, setGarageFavoritesOnly] = useState(false);
   const [scrollY, setScrollY] = useState(0);
+  const [toasts, setToasts] = useState([]);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const progressRef = useRef(null);
+  const [spotlightIndex, setSpotlightIndex] = useState(0);
+  const spotlightCar = cars.length
+    ? cars[spotlightIndex % cars.length]
+    : null;
+
+  useEffect(() => {
+    let ticking = false;
+
+    const updateScroll = () => {
+      const y = window.scrollY;
+      const nextScrolled = y > 24;
+      setScrolled((prev) => (prev !== nextScrolled ? nextScrolled : prev));
+
+      if (progressRef.current) {
+        const docHeight =
+          document.documentElement.scrollHeight - window.innerHeight;
+        const ratio = docHeight > 0 ? Math.min(1, Math.max(0, y / docHeight)) : 0;
+        progressRef.current.style.transform = `scaleX(${ratio})`;
+      }
+
+      ticking = false;
+    };
+
+    const onScroll = () => {
+      if (!ticking) {
+        window.requestAnimationFrame(updateScroll);
+        ticking = true;
+      }
+    };
+
+    updateScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [activePage]);
+
+  const navigateTo = (page) => {
+    setActivePage(page);
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleSelectBrandFromMarquee = (brandName) => {
+    const exactBrand = brands.find(
+      (b) => b.toLowerCase() === brandName.toLowerCase()
+    );
+
+    if (exactBrand) {
+      setBrand(exactBrand);
+      setSearch("");
+    } else {
+      setBrand("All");
+      setSearch(brandName);
+    }
+
+    setCategoryFilter("All");
+    navigateTo("cars");
+  };
 
   const importInputRef = useRef(null);
+
+  const notify = (message, tone = "accent") => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  };
 
   useEffect(() => {
     const handleScroll = () => {
@@ -70,12 +147,20 @@ export default function App() {
     setGalleryIndex(0);
   }, [selectedCar?.id]);
 
-  // 1. Закрытие модалок по клавише Esc
+  // Закрытие модалок по Esc и переключение галереи стрелками ← / →
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         if (selectedCar) setSelectedCar(null);
         if (showForm) setShowForm(false);
+      }
+
+      if (selectedCar && carModels[selectedCar.id]) {
+        if (event.key === "ArrowLeft") {
+          setGalleryIndex((prev) => (prev === 0 ? 2 : prev - 1));
+        } else if (event.key === "ArrowRight") {
+          setGalleryIndex((prev) => (prev === 2 ? 0 : prev + 1));
+        }
       }
     };
 
@@ -83,7 +168,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedCar, showForm]);
 
-  // 2. Блокировка скролла страницы при открытой модалке
+  // Блокировка скролла страницы при открытой модалке
   useEffect(() => {
     document.body.style.overflow = selectedCar || showForm ? "hidden" : "";
     return () => {
@@ -107,28 +192,68 @@ export default function App() {
 
   const brands = [
     "All",
-    ...new Set(allCars.map((car) => car.brand).filter(Boolean)),
+    ...new Set(normalizedCars.map((car) => car.brand).filter(Boolean)),
+  ];
+
+  const categories = [
+    "All",
+    ...new Set(normalizedCars.map((car) => car.category).filter(Boolean)),
   ];
 
   const searchValue = search.trim().toLowerCase();
 
-  const filteredCars = normalizedCars.filter((car) => {
-    const carInfo = [
-      car.name,
-      car.brand,
-      car.year,
-      car.category,
-      car.power,
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
+  const filteredCars = normalizedCars
+    .filter((car) => {
+      const carInfo = [
+        car.name,
+        car.brand,
+        car.year,
+        car.category,
+        car.power,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
 
-    const matchesSearch = carInfo.includes(searchValue);
-    const matchesBrand = brand === "All" || car.brand === brand;
+      const matchesSearch = carInfo.includes(searchValue);
+      const matchesBrand = brand === "All" || car.brand === brand;
+      const matchesCategory =
+        categoryFilter === "All" || car.category === categoryFilter;
 
-    return matchesSearch && matchesBrand;
-  });
+      return matchesSearch && matchesBrand && matchesCategory;
+    })
+    .sort((a, b) => {
+      switch (catalogSort) {
+        case "price-low":
+          return a.price - b.price;
+        case "price-high":
+          return b.price - a.price;
+        case "power":
+          return parseMetric(b.power) - parseMetric(a.power);
+        case "accel": {
+          const accA = parseMetric(a.speed) || 99;
+          const accB = parseMetric(b.speed) || 99;
+          return accA - accB;
+        }
+        case "speed":
+          return parseMetric(b.maxSpeed) - parseMetric(a.maxSpeed);
+        default:
+          return 0;
+      }
+    });
+
+  const hasActiveCatalogFilters =
+    search.trim() !== "" ||
+    brand !== "All" ||
+    categoryFilter !== "All" ||
+    catalogSort !== "featured";
+
+  const resetCatalogFilters = () => {
+    setSearch("");
+    setBrand("All");
+    setCategoryFilter("All");
+    setCatalogSort("featured");
+  };
 
   const favoriteCars = normalizedCars.filter((car) =>
     favorites.includes(car.id)
@@ -204,14 +329,22 @@ export default function App() {
   };
 
   const toggleFavorite = (id) => {
-    setFavorites((prev) => {
-      const updated = prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : [...prev, id];
+    const targetCar = normalizedCars.find((item) => item.id === id);
+    const carLabel = targetCar?.name || "Vehicle";
+    const exists = favorites.includes(id);
 
-      saveFavorites(updated);
-      return updated;
-    });
+    const updated = exists
+      ? favorites.filter((item) => item !== id)
+      : [...favorites, id];
+
+    setFavorites(updated);
+    saveFavorites(updated);
+    notify(
+      exists
+        ? `Removed ${carLabel} from favorites`
+        : `Saved ${carLabel} to favorites`,
+      exists ? "muted" : "accent"
+    );
   };
 
   const addCar = (event) => {
@@ -229,16 +362,23 @@ export default function App() {
 
     setGarage(updatedGarage);
     saveGarage(updatedGarage);
+    notify(`${car.name} added to your garage`);
 
     setNewCar({ ...emptyCar });
     setShowForm(false);
+    setActivePage("garage");
   };
 
   const deleteCar = (id) => {
+    const targetCar = garage.find((car) => car.id === id);
     const updatedGarage = garage.filter((car) => car.id !== id);
 
     setGarage(updatedGarage);
     saveGarage(updatedGarage);
+    notify(
+      `${targetCar?.name || "Vehicle"} removed from garage`,
+      "muted"
+    );
 
     setFavorites((prev) => {
       const updated = prev.filter((item) => item !== id);
@@ -251,7 +391,7 @@ export default function App() {
     }
   };
 
-  // 3. Экспорт гаража в JSON
+  // Экспорт гаража в JSON
   const handleExportGarage = () => {
     const payload = {
       app: "AutoVerse",
@@ -268,9 +408,10 @@ export default function App() {
     link.download = `autoverse-garage-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     URL.revokeObjectURL(url);
+    notify(`Exported ${garage.length} vehicle(s) to JSON`);
   };
 
-  // 4. Импорт гаража из JSON
+  // Импорт гаража из JSON
   const handleImportGarage = (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -286,7 +427,7 @@ export default function App() {
             : null;
 
         if (!importedCars) {
-          alert("Invalid AutoVerse garage JSON file.");
+          notify("Invalid AutoVerse garage JSON file", "muted");
           return;
         }
 
@@ -302,8 +443,9 @@ export default function App() {
         const merged = [...garage, ...prepared];
         setGarage(merged);
         saveGarage(merged);
+        notify(`Imported ${prepared.length} vehicle(s) into garage`);
       } catch {
-        alert("Could not read JSON file.");
+        notify("Could not read JSON file", "muted");
       } finally {
         event.target.value = "";
       }
@@ -311,33 +453,29 @@ export default function App() {
     reader.readAsText(file);
   };
 
-  // 5. Генерация и скачивание постера-карточки авто (PNG)
+  // Генерация и скачивание постера-карточки авто (PNG)
   const downloadCarPoster = (car) => {
     const canvas = document.createElement("canvas");
     canvas.width = 1080;
     canvas.height = 1350;
     const ctx = canvas.getContext("2d");
 
-    // Фон
     const bgGrad = ctx.createLinearGradient(0, 0, 1080, 1350);
     bgGrad.addColorStop(0, "#171717");
     bgGrad.addColorStop(1, "#090909");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, 1080, 1350);
 
-    // Красное свечение сверху
     const glow = ctx.createRadialGradient(540, 420, 40, 540, 420, 480);
     glow.addColorStop(0, "rgba(230, 57, 57, 0.25)");
     glow.addColorStop(1, "rgba(230, 57, 57, 0)");
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, 1080, 1350);
 
-    // Рамка
     ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
     ctx.lineWidth = 2;
     ctx.strokeRect(48, 48, 984, 1254);
 
-    // Логотип
     ctx.fillStyle = "#ffffff";
     ctx.font = "800 36px sans-serif";
     ctx.fillText("AUTOVERSE", 90, 120);
@@ -348,24 +486,20 @@ export default function App() {
     ctx.font = "700 18px sans-serif";
     ctx.fillText("SPECIFICATION CARD // 2026", 690, 118);
 
-    // Бренд и год
     ctx.fillStyle = "#e63939";
     ctx.font = "700 24px sans-serif";
     ctx.fillText(`${(car.brand || "AUTOVERSE").toUpperCase()}  /  ${car.year || "2026"}`, 90, 740);
 
-    // Название авто
     ctx.fillStyle = "#ffffff";
     ctx.font = "800 68px sans-serif";
     ctx.fillText(car.name.slice(0, 24), 90, 825);
 
-    // Разделитель
     ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
     ctx.beginPath();
     ctx.moveTo(90, 880);
     ctx.lineTo(990, 880);
     ctx.stroke();
 
-    // 3 колонки характеристик
     const specs = [
       ["POWER", car.power || "—"],
       ["0–100 KM/H", car.speed || "—"],
@@ -383,7 +517,6 @@ export default function App() {
       ctx.fillText(String(val), x, 1000);
     });
 
-    // Цена и категория
     ctx.fillStyle = "#777777";
     ctx.font = "700 18px sans-serif";
     ctx.fillText("ESTIMATED VALUE", 90, 1130);
@@ -401,6 +534,7 @@ export default function App() {
       link.download = `${car.name.toLowerCase().replace(/\s+/g, "-")}-spec-card.png`;
       link.href = canvas.toDataURL("image/png");
       link.click();
+      notify(`Downloaded ${car.name} Spec Card`);
     };
 
     if (car.image) {
@@ -505,37 +639,140 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="header">
-        <button className="logo" onClick={() => setActivePage("home")}>
-          AUTO<span>VERSE</span>
-          <small>THE WORLD OF CARS</small>
+      <header className={`header ${scrolled ? "scrolled" : ""}`}>
+        <div ref={progressRef} className="header-progress" />
+
+        <button className="logo" onClick={() => navigateTo("home")}>
+          <span className="logo-mark" />
+          <span className="logo-text">
+            AUTO<span>VERSE</span>
+            <small>THE WORLD OF CARS</small>
+          </span>
         </button>
 
-        <nav>
+        <nav className="desktop-nav" aria-label="Main navigation">
           {[
-            ["home", "Home"],
-            ["cars", "Cars"],
-            ["garage", "Garage"],
-            ["favorites", `Favorites (${favorites.length})`],
-            ["about", "About"],
-          ].map(([page, label]) => (
+            { id: "home", label: "Home" },
+            { id: "cars", label: "Cars" },
+            { id: "garage", label: "Garage", count: garage.length },
+            { id: "favorites", label: "Favorites", count: favorites.length },
+            { id: "about", label: "About" },
+          ].map(({ id, label, count }) => (
             <button
-              key={page}
-              className={activePage === page ? "active-link" : ""}
-              onClick={() => setActivePage(page)}
+              key={id}
+              className={activePage === id ? "active-link" : ""}
+              onClick={() => navigateTo(id)}
             >
-              {label}
+              <span>{label}</span>
+              {typeof count === "number" && count > 0 && (
+                <em className="nav-badge">
+                  {String(count).padStart(2, "0")}
+                </em>
+              )}
             </button>
           ))}
         </nav>
 
-        <button
-          className="header-button"
-          onClick={() => setActivePage("cars")}
-        >
-          Explore cars ↗
-        </button>
+        <div className="header-actions">
+          <button
+            className="header-random-btn"
+            onClick={() => {
+              if (cars.length) {
+                const randomCar = cars[Math.floor(Math.random() * cars.length)];
+                setSelectedCar(randomCar);
+              }
+            }}
+            title="Inspect random supercar"
+            aria-label="Inspect random supercar"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            className="header-button header-add-button"
+            onClick={() => setShowForm(true)}
+            title="Add a vehicle to your personal garage"
+          >
+            <span className="header-plus">+</span>
+            <span className="header-add-label">Add car</span>
+          </button>
+
+          <button
+            className={`burger-button ${menuOpen ? "open" : ""}`}
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+        </div>
       </header>
+
+      {/* MOBILE DRAWER MENU */}
+      <div
+        className={`mobile-drawer-overlay ${menuOpen ? "open" : ""}`}
+        onClick={() => setMenuOpen(false)}
+      >
+        <aside
+          className="mobile-drawer"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mobile-drawer-head">
+            <span className="eyebrow">COMMAND MENU</span>
+            <button
+              className="mobile-drawer-close"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Close navigation"
+            />
+          </div>
+
+          <nav className="mobile-drawer-nav">
+            {[
+              ["home", "01", "Home"],
+              ["cars", "02", "Cars Catalog"],
+              ["garage", "03", `My Garage${garage.length ? ` (${garage.length})` : ""}`],
+              ["favorites", "04", `Favorites (${favorites.length})`],
+              ["about", "05", "About Platform"],
+            ].map(([page, num, label]) => (
+              <button
+                key={page}
+                className={activePage === page ? "active" : ""}
+                onClick={() => navigateTo(page)}
+              >
+                <span className="drawer-num">{num}</span>
+                <span className="drawer-label">{label}</span>
+                <span className="drawer-arrow">↗</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="mobile-drawer-footer">
+            <button
+              className="primary-button mobile-drawer-add"
+              onClick={() => {
+                setMenuOpen(false);
+                setShowForm(true);
+              }}
+            >
+              + Add Vehicle to Garage
+            </button>
+            <div className="mobile-drawer-status">
+              <i />
+              <span>GARAGE SYNC · {garage.length} CARS</span>
+            </div>
+          </div>
+        </aside>
+      </div>
 
       <main>
         {activePage === "home" && (
@@ -622,40 +859,12 @@ export default function App() {
                     }}
                   >
                     <CarImage
-                      src={cars[0].image}
+                      src={"https://images.unsplash.com/photo-1583121274602-3e2820c69888?auto=format&fit=crop&w=1600&q=85"}
                       alt={cars[0].name}
                       loading="eager"
                     />
                   </div>
                 )}
-
-                <div className="hero-image-label">
-                  <span>01 / FEATURED MACHINE</span>
-                  <strong>{cars[0]?.name || "AUTOVERSE"}</strong>
-                </div>
-
-                <div className="hero-car-specs">
-                  <div>
-                    <span>POWER</span>
-                    <strong>{cars[0]?.hp ? `${cars[0].hp} HP` : "—"}</strong>
-                  </div>
-
-                  <div>
-                    <span>TOP SPEED</span>
-                    <strong>
-                      {cars[0]?.speed ? `${cars[0].speed} KM/H` : "—"}
-                    </strong>
-                  </div>
-
-                  <div>
-                    <span>YEAR</span>
-                    <strong>{cars[0]?.year || "—"}</strong>
-                  </div>
-                </div>
-
-                <span className="hero-vertical-label">
-                  PERFORMANCE / DESIGN / PASSION
-                </span>
               </div>
 
               <div className="hero-scroll-indicator">
@@ -664,6 +873,40 @@ export default function App() {
               </div>
 
               <div className="hero-background-number">01</div>
+            </section>
+
+            <section className="brand-marquee" aria-label="Featured manufacturers">
+              <div className="brand-marquee-track">
+                {[0, 1].map((copyIndex) => (
+                  <div
+                    className="brand-marquee-group"
+                    key={copyIndex}
+                    aria-hidden={copyIndex === 1}
+                  >
+                    {[
+                      { label: "FERRARI", filter: "Ferrari", tag: "MARANELLO" },
+                      { label: "PORSCHE", filter: "Porsche", tag: "STUTTGART" },
+                      { label: "LAMBORGHINI", filter: "Lamborghini", tag: "SANT'AGATA" },
+                      { label: "MCLAREN", filter: "McLaren", tag: "WOKING" },
+                      { label: "BMW M", filter: "BMW", tag: "MUNICH" },
+                      { label: "MERCEDES-AMG", filter: "Mercedes", tag: "AFFALTERBACH" },
+                      { label: "AUDI SPORT", filter: "Audi", tag: "NECKARSULM" },
+                      { label: "NISSAN NISMO", filter: "Nissan", tag: "YOKOHAMA" },
+                    ].map((item) => (
+                      <button
+                        type="button"
+                        key={`${copyIndex}-${item.label}`}
+                        className="brand-marquee-item"
+                        onClick={() => handleSelectBrandFromMarquee(item.filter)}
+                      >
+                        <span className="brand-marquee-dot" />
+                        <span className="brand-marquee-name">{item.label}</span>
+                        <span className="brand-marquee-tag">{item.tag}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </section>
 
             <section className="section" id="featured-cars">
@@ -686,26 +929,130 @@ export default function App() {
               {renderCars(normalizedCars.slice(0, 3))}
             </section>
 
-            <section className="home-banner">
-              <p className="eyebrow">YOUR AUTOMOTIVE WORLD</p>
+            <section className="hero-showroom">
+              <div className="hero-grid-bg" aria-hidden="true" />
 
-              <h2>
-                Every car has
-                <br />
-                a <span>story.</span>
-              </h2>
+              <div className="hero-content">
+                <div className="hero-badge">
+                  <i />
+                  <span>DIGITAL AUTOMOTIVE ARCHIVE · 2026</span>
+                </div>
 
-              <p>
-                Find your favorite, build your personal garage
-                and create your own automotive collection.
-              </p>
+                <h1 className="hero-title">
+                  Every car has
+                  <span>a story.</span>
+                </h1>
 
-              <button
-                className="primary-button"
-                onClick={() => setActivePage("garage")}
-              >
-                Create your garage ↗
-              </button>
+                <p className="hero-subtitle">
+                  Find your favorite, build your personal garage and create your own
+                  automotive collection with live engine telemetry and curated specs.
+                </p>
+
+                <div className="hero-cta">
+                  <button
+                    className="primary-button hero-primary-btn"
+                    onClick={() => navigateTo("cars")}
+                  >
+                    <span>Explore Catalog</span>
+                    <span className="btn-arrow">→</span>
+                  </button>
+
+                  <button
+                    className="hero-secondary-btn"
+                    onClick={() => setShowForm(true)}
+                  >
+                    <span>+ Add to Garage</span>
+                  </button>
+                </div>
+
+                <div className="hero-metrics">
+                  <div className="hero-metric">
+                    <strong>{String(cars.length).padStart(2, "0")}</strong>
+                    <span>CURATED MODELS</span>
+                  </div>
+                  <div className="hero-metric-divider" />
+                  <div className="hero-metric">
+                    <strong>{String(garage.length).padStart(2, "0")}</strong>
+                    <span>IN YOUR GARAGE</span>
+                  </div>
+                  <div className="hero-metric-divider" />
+                  <div className="hero-metric">
+                    <strong>V8–V12</strong>
+                    <span>SOUND TELEMETRY</span>
+                  </div>
+                </div>
+              </div>
+
+              {spotlightCar && (
+                <div className="hero-showcase">
+                  <div className="showcase-card">
+                    <div className="showcase-top">
+                      <span className="showcase-tag">FEATURED MACHINE</span>
+                      <button
+                        type="button"
+                        className="showcase-next"
+                        onClick={() => setSpotlightIndex((prev) => prev + 1)}
+                        title="Switch featured car"
+                      >
+                        Next ↻
+                      </button>
+                    </div>
+
+                    <div
+                      className="showcase-media"
+                      onClick={() => setSelectedCar(spotlightCar)}
+                    >
+                      <img
+                        src={spotlightCar.image}
+                        alt={spotlightCar.name}
+                        loading="eager"
+                      />
+                      <div className="showcase-media-fade" />
+                      {spotlightCar.year && (
+                        <span className="showcase-year">{spotlightCar.year}</span>
+                      )}
+                    </div>
+
+                    <div className="showcase-body">
+                      <div>
+                        <span className="showcase-brand">
+                          {spotlightCar.brand || spotlightCar.category || "SUPERCAR"}
+                        </span>
+                        <h3 className="showcase-name">{spotlightCar.name}</h3>
+                      </div>
+
+                      <div className="showcase-specs">
+                        {spotlightCar.horsepower && (
+                          <div>
+                            <small>POWER</small>
+                            <b>{spotlightCar.horsepower} HP</b>
+                          </div>
+                        )}
+                        {spotlightCar.acceleration && (
+                          <div>
+                            <small>0–100 KM/H</small>
+                            <b>{spotlightCar.acceleration}</b>
+                          </div>
+                        )}
+                        {spotlightCar.topSpeed && (
+                          <div>
+                            <small>TOP SPEED</small>
+                            <b>{spotlightCar.topSpeed}</b>
+                          </div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="showcase-inspect"
+                        onClick={() => setSelectedCar(spotlightCar)}
+                      >
+                        Inspect Full Telemetry ↗
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </section>
 
             <section className="racing-section">
@@ -811,36 +1158,108 @@ export default function App() {
               </div>
 
               <p className="catalog-count">
-                {filteredCars.length} VEHICLES AVAILABLE
+                {filteredCars.length} OF {normalizedCars.length} VEHICLES
               </p>
             </div>
 
-            <div className="filters">
-              <input
-                type="text"
-                placeholder="Search your dream car..."
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
+            <div className="catalog-toolbar">
+              <div className="catalog-toolbar-main">
+                <div className="catalog-search-box">
+                  <span className="catalog-search-icon">⌕</span>
+                  <input
+                    type="text"
+                    placeholder="Search model, brand, horsepower..."
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      className="filter-clear-btn"
+                      onClick={() => setSearch("")}
+                      aria-label="Clear search"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
 
-              <select
-                value={brand}
-                onChange={(event) => setBrand(event.target.value)}
-              >
-                {brands.map((item) => (
-                  <option key={item} value={item}>
+                <div className="catalog-selects">
+                  <div className="catalog-select-wrap">
+                    <span className="catalog-select-label">BRAND</span>
+                    <select
+                      value={brand}
+                      onChange={(event) => setBrand(event.target.value)}
+                      aria-label="Filter by brand"
+                    >
+                      {brands.map((item) => (
+                        <option key={item} value={item}>
+                          {item === "All" ? "All brands" : item}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="catalog-select-wrap">
+                    <span className="catalog-select-label">SORT BY</span>
+                    <select
+                      value={catalogSort}
+                      onChange={(event) => setCatalogSort(event.target.value)}
+                      aria-label="Sort vehicles"
+                    >
+                      <option value="featured">Featured</option>
+                      <option value="power">Most powerful (HP)</option>
+                      <option value="accel">Fastest 0–100 km/h</option>
+                      <option value="speed">Highest top speed</option>
+                      <option value="price-low">Price: low to high</option>
+                      <option value="price-high">Price: high to low</option>
+                    </select>
+                  </div>
+
+                  {hasActiveCatalogFilters && (
+                    <button
+                      type="button"
+                      className="filter-reset-btn"
+                      onClick={resetCatalogFilters}
+                      title="Reset all filters"
+                    >
+                      Reset ↺
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="catalog-category-pills">
+                {categories.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={`category-pill ${categoryFilter === item ? "active" : ""
+                      }`}
+                    onClick={() => setCategoryFilter(item)}
+                  >
                     {item}
-                  </option>
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
 
             {filteredCars.length > 0 ? (
               renderCars(filteredCars)
             ) : (
-              <p className="empty-message">
-                No cars found. Try another search.
-              </p>
+              <div className="empty-message">
+                <p>No cars match your current filters.</p>
+                {hasActiveCatalogFilters && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    style={{ marginTop: "14px" }}
+                    onClick={resetCatalogFilters}
+                  >
+                    Reset all filters ↗
+                  </button>
+                )}
+              </div>
             )}
           </section>
         )}
@@ -1209,70 +1628,259 @@ export default function App() {
 
         {activePage === "about" && (
           <section className="section page-section about-page">
-            <p className="eyebrow">MORE THAN JUST CARS</p>
+            <div className="about-hero">
+              <div className="about-hero-content">
+                <p className="eyebrow">MORE THAN JUST CARS // EST. 2026</p>
 
-            <h2>
-              Welcome to <span>AutoVerse.</span>
-            </h2>
+                <h2>
+                  Welcome to <span>AutoVerse.</span>
+                </h2>
 
-            <p className="about-main-text">
-              AutoVerse is a digital space created for everyone
-              who loves automobiles. It brings together some of
-              the world's most exciting cars in one place.
-            </p>
+                <p className="about-main-text">
+                  AutoVerse is a digital showroom and private motor club built
+                  for enthusiasts who appreciate pure engineering, iconic design
+                  and visceral sound. Explore legendary machines, test their
+                  engines and curate your own dream garage.
+                </p>
+
+                <div className="about-hero-actions">
+                  <button
+                    className="primary-button"
+                    onClick={() => setActivePage("cars")}
+                  >
+                    Explore catalog <span>↗</span>
+                  </button>
+
+                  <button
+                    className="garage-filter-button"
+                    onClick={() => setActivePage("garage")}
+                  >
+                    Open my garage ↗
+                  </button>
+                </div>
+              </div>
+
+              <div className="about-telemetry-card">
+                <div className="about-telemetry-top">
+                  <span>SYSTEM TELEMETRY</span>
+                  <span className="about-telemetry-live">
+                    <i /> ONLINE
+                  </span>
+                </div>
+
+                <div className="about-telemetry-grid">
+                  <div>
+                    <span>CATALOG MODELS</span>
+                    <strong>{normalizedCars.length.toString().padStart(2, "0")}</strong>
+                  </div>
+                  <div>
+                    <span>MANUFACTURERS</span>
+                    <strong>{(brands.length - 1).toString().padStart(2, "0")}</strong>
+                  </div>
+                  <div>
+                    <span>PRIVATE GARAGE</span>
+                    <strong>{garageCars.length.toString().padStart(2, "0")}</strong>
+                  </div>
+                  <div>
+                    <span>SAVED FAVORITES</span>
+                    <strong>{favorites.length.toString().padStart(2, "0")}</strong>
+                  </div>
+                </div>
+
+                <div className="about-telemetry-footer">
+                  <span>AUTOVERSE ENGINE v2.6</span>
+                  <span>01 / PERFORMANCE CLUB</span>
+                </div>
+              </div>
+            </div>
 
             <div className="about-grid">
-              <div>
-                <span>01</span>
+              <div
+                className="about-pillar-card"
+                onClick={() => setActivePage("cars")}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && setActivePage("cars")}
+              >
+                <div className="about-pillar-top">
+                  <span>01</span>
+                  <small>CATALOG</small>
+                </div>
                 <h3>Discover</h3>
                 <p>
-                  Explore different car brands, models and
-                  categories. Find detailed information about
-                  performance, speed and design.
+                  Explore world-class supercars, hypercars and track icons.
+                  Filter by brand, category, power and 0–100 km/h sprint times.
                 </p>
+                <span className="about-pillar-link">BROWSE CARS ↗</span>
               </div>
 
-              <div>
-                <span>02</span>
+              <div
+                className="about-pillar-card"
+                onClick={() => setActivePage("favorites")}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && setActivePage("favorites")}
+              >
+                <div className="about-pillar-top">
+                  <span>02</span>
+                  <small>SHORTLIST</small>
+                </div>
                 <h3>Collect</h3>
                 <p>
-                  Save the cars you love in your favorites.
-                  Keep all your most interesting models together.
+                  Bookmark the machines that inspire you most, export high-res
+                  PNG specification cards and keep your dream lineup ready.
                 </p>
+                <span className="about-pillar-link">VIEW FAVORITES ↗</span>
               </div>
 
-              <div>
-                <span>03</span>
+              <div
+                className="about-pillar-card"
+                onClick={() => setActivePage("garage")}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && setActivePage("garage")}
+              >
+                <div className="about-pillar-top">
+                  <span>03</span>
+                  <small>CLUB</small>
+                </div>
                 <h3>Personalize</h3>
                 <p>
-                  Build your own garage by adding cars and
-                  creating a personal automotive collection.
+                  Build your private automotive collection, track combined
+                  horsepower and valuation, and back up your garage via JSON.
                 </p>
+                <span className="about-pillar-link">ENTER GARAGE ↗</span>
+              </div>
+            </div>
+
+            <div className="about-features-strip">
+              <div className="about-feature-item">
+                <span>◈ 3D SHOWROOM</span>
+                <p>Interactive 360° models for flagship cars</p>
+              </div>
+              <div className="about-feature-item">
+                <span>⌁ ENGINE SIMULATOR</span>
+                <p>Synthesized V8, V10 & V12 throttle acoustics</p>
+              </div>
+              <div className="about-feature-item">
+                <span>↓ SPEC CARDS</span>
+                <p>One-click 1080×1350 PNG poster export</p>
+              </div>
+              <div className="about-feature-item">
+                <span>⇄ JSON SYNC</span>
+                <p>Instant backup & restore for your garage</p>
               </div>
             </div>
 
             <div className="about-bottom">
-              <h3>Built for car enthusiasts.</h3>
-              <p>
-                Whether you love sports cars, supercars or
-                luxury vehicles, AutoVerse helps you explore
-                the automotive world.
-              </p>
+              <div>
+                <p className="eyebrow">READY TO DRIVE?</p>
+                <h3>
+                  Built for true <span>car enthusiasts.</span>
+                </h3>
+                <p>
+                  Whether you admire naturally aspirated track weapons or
+                  hybrid hypercars, AutoVerse puts the entire showroom at your
+                  fingertips.
+                </p>
+              </div>
+
+              <button
+                className="primary-button"
+                onClick={() => setActivePage("cars")}
+              >
+                Start exploring <span>↗</span>
+              </button>
             </div>
           </section>
         )}
       </main>
 
       <footer className="footer">
-        <button className="logo" onClick={() => setActivePage("home")}>
-          AUTO<span>VERSE</span>
-          <small>THE WORLD OF CARS</small>
-        </button>
+        <div className="footer-top">
+          <div className="footer-brand">
+            <button
+              className="logo"
+              onClick={() => {
+                setActivePage("home");
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              AUTO<span>VERSE</span>
+              <small>THE WORLD OF CARS</small>
+            </button>
+            <p className="footer-bio">
+              Digital automotive showroom, interactive V8–V12 telemetry simulator,
+              and personal collector garage.
+            </p>
+            <div className="footer-status">
+              <i />
+              <span>
+                SYSTEM ONLINE · {garage.length} IN GARAGE · {favorites.length} SAVED
+              </span>
+            </div>
+          </div>
 
-        <p>© 2026 AUTOVERSE. ALL RIGHTS RESERVED.</p>
+          <div className="footer-col">
+            <span className="footer-col-title">NAVIGATION</span>
+            {[
+              ["home", "Home"],
+              ["cars", "Cars Catalog"],
+              ["garage", "My Garage"],
+              ["favorites", "Favorites"],
+              ["about", "About Platform"],
+            ].map(([page, label]) => (
+              <button
+                key={page}
+                className={activePage === page ? "active" : ""}
+                onClick={() => {
+                  setActivePage(page);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-        <span className="footer-tag">BUILT FOR CAR ENTHUSIASTS</span>
+          <div className="footer-col">
+            <span className="footer-col-title">QUICK ACTIONS</span>
+            <button onClick={() => setShowForm(true)}>+ Add Vehicle</button>
+            <button
+              onClick={() => {
+                if (cars.length) {
+                  const randomCar = cars[Math.floor(Math.random() * cars.length)];
+                  setSelectedCar(randomCar);
+                }
+              }}
+            >
+              Random Supercar ↗
+            </button>
+            <button
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            >
+              Back to Top ↑
+            </button>
+          </div>
+        </div>
+
+        <div className="footer-bottom">
+          <p>© {new Date().getFullYear()} AUTOVERSE PERFORMANCE ARCHIVE</p>
+          <span className="footer-tag">DESIGNED FOR AUTOMOTIVE ENTHUSIASTS</span>
+        </div>
       </footer>
+
+      {/* TOAST NOTIFICATIONS */}
+      {toasts.length > 0 && (
+        <div className="av-toast-stack" role="status" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className={`av-toast ${toast.tone}`}>
+              <span className="av-toast-dot" />
+              <span>{toast.message}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {showForm && (
         <div
