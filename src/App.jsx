@@ -3,6 +3,9 @@ import { cars } from "./data/cars";
 import CarImage from "./components/CarImage";
 import EngineSimulator from "./components/EngineSimulator";
 import Car3D from "./components/Car3D";
+import DragRace from "./components/DragRace";
+import { WheelRevealSection } from "./components/WheelRevealSection";
+import { TrackHudOverlay } from "./components/TrackHudOverlay";
 
 const carModels = {
   "ferrari-296": "ferrari",
@@ -41,6 +44,7 @@ const parseMetric = (value) => {
 
 export default function App() {
   const [activePage, setActivePage] = useState("home");
+  const [dragChallengerId, setDragChallengerId] = useState(null);
   const [search, setSearch] = useState("");
   const [brand, setBrand] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -65,6 +69,11 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [trackMode, setTrackMode] = useState(false);
+  const [logoTapCount, setLogoTapCount] = useState(0);
+  const logoTapCountRef = useRef(0);
+  const logoTapTimerRef = useRef(null);
+  const lastTapTimeRef = useRef(0);
   const progressRef = useRef(null);
   const [spotlightIndex, setSpotlightIndex] = useState(0);
   const spotlightCar = cars.length
@@ -107,6 +116,38 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const openDragRaceWithCar = (carId = null) => {
+    if (carId) setDragChallengerId(carId);
+    setSelectedCar(null);
+    navigateTo("drag");
+  };
+
+  const handleSecretLogoTap = () => {
+    const now = Date.now();
+    if (now - lastTapTimeRef.current < 60) return;
+    lastTapTimeRef.current = now;
+
+    clearTimeout(logoTapTimerRef.current);
+    const next = logoTapCountRef.current + 1;
+
+    if (next >= 5) {
+      logoTapCountRef.current = 0;
+      setLogoTapCount(0);
+      setTrackMode((prev) => !prev);
+      notify("TRACK TELEMETRY HUD ACTIVATED");
+      if (navigator.vibrate) navigator.vibrate([30, 40, 60]);
+      return;
+    }
+
+    logoTapCountRef.current = next;
+    setLogoTapCount(next);
+
+    logoTapTimerRef.current = setTimeout(() => {
+      logoTapCountRef.current = 0;
+      setLogoTapCount(0);
+    }, 2500);
+  };
+
   const handleSelectBrandFromMarquee = (brandName) => {
     const exactBrand = brands.find(
       (b) => b.toLowerCase() === brandName.toLowerCase()
@@ -147,7 +188,6 @@ export default function App() {
     setGalleryIndex(0);
   }, [selectedCar?.id]);
 
-  // Закрытие модалок по Esc и переключение галереи стрелками ← / →
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
@@ -168,7 +208,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedCar, showForm]);
 
-  // Блокировка скролла страницы при открытой модалке
   useEffect(() => {
     document.body.style.overflow = selectedCar || showForm ? "hidden" : "";
     return () => {
@@ -391,7 +430,6 @@ export default function App() {
     }
   };
 
-  // Экспорт гаража в JSON
   const handleExportGarage = () => {
     const payload = {
       app: "AutoVerse",
@@ -411,7 +449,6 @@ export default function App() {
     notify(`Exported ${garage.length} vehicle(s) to JSON`);
   };
 
-  // Импорт гаража из JSON
   const handleImportGarage = (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -453,7 +490,6 @@ export default function App() {
     reader.readAsText(file);
   };
 
-  // Генерация и скачивание постера-карточки авто (PNG)
   const downloadCarPoster = (car) => {
     const canvas = document.createElement("canvas");
     canvas.width = 1080;
@@ -642,18 +678,36 @@ export default function App() {
       <header className={`header ${scrolled ? "scrolled" : ""}`}>
         <div ref={progressRef} className="header-progress" />
 
-        <button className="logo" onClick={() => navigateTo("home")}>
+        <button
+          type="button"
+          className={`logo ${logoTapCount > 0 ? "is-charging" : ""}`}
+          onClick={() => {
+            handleSecretLogoTap();
+            if (activePage !== "home") {
+              navigateTo("home");
+            }
+          }}
+          title="AutoVerse (Tap 5x for Track HUD)"
+        >
           <span className="logo-mark" />
           <span className="logo-text">
             AUTO<span>VERSE</span>
             <small>THE WORLD OF CARS</small>
           </span>
+
+          {logoTapCount > 0 && (
+            <span
+              className="logo-secret-bar"
+              style={{ transform: `scaleX(${logoTapCount / 5})` }}
+            />
+          )}
         </button>
 
         <nav className="desktop-nav" aria-label="Main navigation">
           {[
             { id: "home", label: "Home" },
             { id: "cars", label: "Cars" },
+            { id: "drag", label: "Drag Race" },
             { id: "garage", label: "Garage", count: garage.length },
             { id: "favorites", label: "Favorites", count: favorites.length },
             { id: "about", label: "About" },
@@ -675,25 +729,13 @@ export default function App() {
 
         <div className="header-actions">
           <button
-            className="header-random-btn"
-            onClick={() => {
-              if (cars.length) {
-                const randomCar = cars[Math.floor(Math.random() * cars.length)];
-                setSelectedCar(randomCar);
-              }
-            }}
-            title="Inspect random supercar"
-            aria-label="Inspect random supercar"
+            type="button"
+            className={`track-mode-trigger ${trackMode ? "is-active" : ""}`}
+            onClick={() => setTrackMode((prev) => !prev)}
+            title="Toggle Track Telemetry HUD (Shortcut: T)"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <span className="track-dot" />
+            TRACK HUD
           </button>
 
           <button
@@ -740,9 +782,10 @@ export default function App() {
             {[
               ["home", "01", "Home"],
               ["cars", "02", "Cars Catalog"],
-              ["garage", "03", `My Garage${garage.length ? ` (${garage.length})` : ""}`],
-              ["favorites", "04", `Favorites (${favorites.length})`],
-              ["about", "05", "About Platform"],
+              ["drag", "03", "Drag Race 402M"],
+              ["garage", "04", `My Garage${garage.length ? ` (${garage.length})` : ""}`],
+              ["favorites", "05", `Favorites (${favorites.length})`],
+              ["about", "06", "About Platform"],
             ].map(([page, num, label]) => (
               <button
                 key={page}
@@ -851,20 +894,18 @@ export default function App() {
                   transform: `translateY(${Math.min(scrollY * -0.12, 0)}px)`,
                 }}
               >
-                {cars[0] && (
-                  <div
-                    className="hero-car-parallax"
-                    style={{
-                      transform: `translateY(${Math.min(scrollY * 0.09, 55)}px) scale(${1 + Math.min(scrollY / 5000, 0.06)})`,
-                    }}
-                  >
-                    <CarImage
-                      src={"https://images.unsplash.com/photo-1583121274602-3e2820c69888?auto=format&fit=crop&w=1600&q=85"}
-                      alt={cars[0].name}
-                      loading="eager"
-                    />
-                  </div>
-                )}
+                <div
+                  className="hero-car-parallax"
+                  style={{
+                    transform: `translateY(${Math.min(scrollY * 0.09, 55)}px) scale(${1 + Math.min(scrollY / 5000, 0.06)})`,
+                  }}
+                >
+                  <CarImage
+                    src={"https://images.unsplash.com/photo-1583121274602-3e2820c69888?auto=format&fit=crop&w=1600&q=85"}
+                    alt={cars[0].name}
+                    loading="eager"
+                  />
+                </div>
               </div>
 
               <div className="hero-scroll-indicator">
@@ -928,6 +969,13 @@ export default function App() {
 
               {renderCars(normalizedCars.slice(0, 3))}
             </section>
+
+            <WheelRevealSection
+              onExploreClick={() => {
+                setCatalogSort("power");
+                navigateTo("cars");
+              }}
+            />
 
             <section className="hero-showroom">
               <div className="hero-grid-bg" aria-hidden="true" />
@@ -1081,10 +1129,10 @@ export default function App() {
 
                   <button
                     className="racing-discover-button"
-                    onClick={() => setActivePage("cars")}
+                    onClick={() => navigateTo("drag")}
                   >
-                    DISCOVER THE WORLD OF SPEED
-                    <span>↗</span>
+                    ENTER 402M DRAG ARENA
+                    <span>⚡</span>
                   </button>
                 </div>
 
@@ -1264,6 +1312,16 @@ export default function App() {
           </section>
         )}
 
+        {activePage === "drag" && (
+          <section className="section page-section">
+            <DragRace
+              cars={normalizedCars}
+              initialCarAId={dragChallengerId}
+              onNotify={notify}
+            />
+          </section>
+        )}
+
         {activePage === "garage" && (
           <section className="section page-section garage-page">
             <div className="garage-hero">
@@ -1285,6 +1343,16 @@ export default function App() {
                     onClick={() => setShowForm(true)}
                   >
                     + Add a new car <span>↗</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="garage-filter-button"
+                    onClick={() =>
+                      openDragRaceWithCar(garageCars[0]?.id ?? null)
+                    }
+                  >
+                    ⚡ Drag Race 402M
                   </button>
 
                   <button
@@ -1826,6 +1894,7 @@ export default function App() {
             {[
               ["home", "Home"],
               ["cars", "Cars Catalog"],
+              ["drag", "Drag Race 402M"],
               ["garage", "My Garage"],
               ["favorites", "Favorites"],
               ["about", "About Platform"],
@@ -2284,6 +2353,15 @@ export default function App() {
                   <button
                     type="button"
                     className="garage-filter-button modal-poster-btn"
+                    onClick={() => openDragRaceWithCar(selectedCar.id)}
+                    title="Challenge another car in 402m Drag Race"
+                  >
+                    ⚡ Race
+                  </button>
+
+                  <button
+                    type="button"
+                    className="garage-filter-button modal-poster-btn"
                     onClick={() => downloadCarPoster(selectedCar)}
                     title="Download PNG spec card"
                   >
@@ -2304,6 +2382,10 @@ export default function App() {
           </div>
         </div>
       )}
+      <TrackHudOverlay
+        active={trackMode}
+        onToggle={() => setTrackMode((prev) => !prev)}
+      />
     </div>
   );
 }
