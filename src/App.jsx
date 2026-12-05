@@ -105,9 +105,24 @@ export default function App() {
       }
     };
 
+    const onMouseMove = (e) => {
+      const track = e.target.closest?.(".racing-track");
+      if (track) {
+        const r = track.getBoundingClientRect();
+        const tx = ((e.clientY - r.top) / r.height - 0.5) * -5;
+        const ty = ((e.clientX - r.left) / r.width - 0.5) * 6;
+        track.style.setProperty("--tilt-x", `${tx.toFixed(2)}deg`);
+        track.style.setProperty("--tilt-y", `${ty.toFixed(2)}deg`);
+      }
+    };
+
     updateScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    window.addEventListener("mousemove", onMouseMove, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("mousemove", onMouseMove);
+    };
   }, [activePage]);
 
   const navigateTo = (page) => {
@@ -1146,6 +1161,8 @@ export default function App() {
                     <div className="track-glow" />
                     <div className="track-line track-line-top" />
                     <div className="track-line track-line-bottom" />
+                    <div className="track-label track-label-left">AERO TUNNEL // 312 KM/H</div>
+                    <div className="track-label track-label-right">DOWNFORCE ● 860 KG</div>
 
                     <div className="track-road">
                       <div className="road-markings" />

@@ -36,26 +36,32 @@ export function WheelRevealSection({ onExploreClick }) {
             const p = Math.min(Math.max(scrolled / scrollableDistance, 0), 1);
             const isMobile = window.innerWidth <= 768;
 
-            // Считаем реальную мгновенную скорость скролла (когда стоишь = 0)
             const dt = Math.max(now - lastTime, 8);
             if (lastP !== null) {
                 const dp = Math.abs(p - lastP);
                 const instantSpeed = Math.min((dp / dt) * 180000, 340);
-                // Плавное сглаживание разгона и торможения
                 currentSpeed += (instantSpeed - currentSpeed) * 0.25;
             }
             lastP = p;
             lastTime = now;
 
             const wheelX = -24 + p * 148;
-            const wheelY = -32 + p * 164;
+            // На телефоне старт строго выше экрана (-50vw), финиш строго ниже (100vh + 50vw)
+            const mobileStartY = -window.innerWidth * 0.5;
+            const mobileEndY = window.innerHeight + window.innerWidth * 0.5;
+            const wheelY = isMobile
+                ? `${(mobileStartY + (mobileEndY - mobileStartY) * p).toFixed(1)}px`
+                : `${(-32 + p * 164).toFixed(2)}vh`;
+
             const wheelRot = p * (isMobile ? 1080 : 1260);
             const reveal = Math.min(Math.max((p - 0.08) / 0.74, 0), 1) * 100;
             const heat = Math.sin(p * Math.PI);
+            const isWheelVisible = !isMobile || (p > 0.004 && p < 0.996);
 
             sticky.style.setProperty("--p", p.toFixed(4));
             sticky.style.setProperty("--wheel-x", `${wheelX.toFixed(2)}vw`);
-            sticky.style.setProperty("--wheel-y", `${wheelY.toFixed(2)}vh`);
+            sticky.style.setProperty("--wheel-y", wheelY);
+            sticky.style.setProperty("--wheel-vis", isWheelVisible ? "1" : "0");
             sticky.style.setProperty("--wheel-rot", `${wheelRot.toFixed(1)}deg`);
             sticky.style.setProperty("--reveal-right", `${(100 - reveal).toFixed(2)}%`);
             sticky.style.setProperty("--reveal-bottom", `${(100 - reveal).toFixed(2)}%`);
@@ -67,7 +73,6 @@ export function WheelRevealSection({ onExploreClick }) {
             }
             updateTelemetryText(pct, currentSpeed);
 
-            // Когда скролл остановился — сбрасываем спидометр в 0 KM/H
             clearTimeout(stopTimer);
             stopTimer = setTimeout(() => {
                 currentSpeed = 0;
